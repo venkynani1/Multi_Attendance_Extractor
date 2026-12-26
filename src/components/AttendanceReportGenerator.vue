@@ -6,7 +6,7 @@
         <div class="hero-copy">
           <span class="hero-badge"><Sparkles :size="15" /> Smart Attendance Extractor</span>
           <h1>Attendance Report Generator</h1>
-          <p>Consolidate Teams and Webex CSV attendance, merge duplicate durations, match nominations, identify unmatched records, and export a polished Excel report in one flow.</p>
+          <p>Turn one or more Microsoft Teams attendance reports into a single Excel sheet, in the order of your nominations.</p>
         </div>
         <aside class="hero-visual" aria-label="Workflow preview">
           <div class="hero-card-row">
@@ -20,7 +20,7 @@
             <Users :size="20" />
             <div>
               <strong>Nomination Match</strong>
-              <span>{{ nominationOption || 'Awaiting selection' }}</span>
+              <span>{{ nominationSummary }}</span>
             </div>
           </div>
           <div class="hero-card-row">
@@ -58,76 +58,22 @@
       <section class="dashboard-card">
         <div class="section-heading">
           <div>
-            <h2>Attendance Source</h2>
-            <p>Choose the platform for this report. One source stays active for a clean export.</p>
+            <h2>Teams Attendance</h2>
+            <p>Add every session of the training together. Each file becomes one date in the report.</p>
           </div>
-          <span v-if="selectedTypeLabel" class="status-pill">{{ selectedTypeLabel }}</span>
         </div>
 
-        <div class="source-grid">
-          <article
-            :class="['source-card', { selected: attendanceType === 'Teams', disabled: attendanceType === 'Webex' && attendanceFiles.length }]"
-            tabindex="0"
-            role="button"
-            aria-label="Select Microsoft Teams attendance"
-            @click="handleAttendanceTypeSelection('Teams')"
-            @keydown.enter="handleAttendanceTypeSelection('Teams')"
-          >
-            <div class="source-icon teams"><Users :size="24" /></div>
-            <div>
-              <h3>Microsoft Teams</h3>
-              <p>Supports non-standard Teams CSVs with participant sections.</p>
-              <span class="file-type">CSV attendance reports</span>
-            </div>
-            <label class="drop-zone" @dragover.prevent @drop.prevent="handleAttendanceDrop($event, 'Teams')">
-              <Upload :size="28" />
-              <input
-                ref="teamsInput"
-                type="file"
-                accept=".csv,text/csv"
-                multiple
-                :disabled="attendanceType === 'Webex' && attendanceFiles.length > 0"
-                @change="handleAttendanceUpload($event, 'Teams')"
-              />
-              <strong>Drop CSV files here or browse</strong>
-              <span>Drop CSV files here or browse</span>
-            </label>
-          </article>
-
-          <article
-            :class="['source-card', { selected: attendanceType === 'Webex', disabled: attendanceType === 'Teams' && attendanceFiles.length }]"
-            tabindex="0"
-            role="button"
-            aria-label="Select Cisco Webex attendance"
-            @click="handleAttendanceTypeSelection('Webex')"
-            @keydown.enter="handleAttendanceTypeSelection('Webex')"
-          >
-            <div class="source-icon webex"><Mail :size="24" /></div>
-            <div>
-              <h3>Cisco Webex</h3>
-              <p>Groups reconnects and guest joins by normalized attendee name.</p>
-              <span class="file-type">CSV attendance reports</span>
-            </div>
-            <label class="drop-zone" @dragover.prevent @drop.prevent="handleAttendanceDrop($event, 'Webex')">
-              <Upload :size="28" />
-              <input
-                ref="webexInput"
-                type="file"
-                accept=".csv,text/csv"
-                multiple
-                :disabled="attendanceType === 'Teams' && attendanceFiles.length > 0"
-                @change="handleAttendanceUpload($event, 'Webex')"
-              />
-              <strong>Drop CSV files here or browse</strong>
-              <span>Drop CSV files here or browse</span>
-            </label>
-          </article>
-        </div>
+        <label class="drop-zone" @dragover.prevent @drop.prevent="addAttendanceFiles($event.dataTransfer.files)">
+          <Upload :size="28" />
+          <strong>Drop Teams CSV files here or browse</strong>
+          <span>You can choose several files at once</span>
+          <input ref="teamsInput" type="file" accept=".csv,text/csv" multiple @change="addAttendanceFiles($event.target.files)" />
+        </label>
 
         <div v-if="attendanceFiles.length" class="file-panel">
           <div class="file-panel-header">
-            <strong>{{ selectedFilesCount }} files selected</strong>
-            <span>Multiple sessions will be consolidated into one Excel sheet.</span>
+            <strong>{{ selectedFilesCount }} {{ selectedFilesCount === 1 ? 'file' : 'files' }} selected</strong>
+            <span v-if="selectedFilesCount > 1">Status will be YES for people present in at least 80% of the sessions.</span>
           </div>
           <div class="file-chip-grid">
             <div v-for="(file, index) in attendanceFiles" :key="`${file.name}-${index}`" class="file-chip">
@@ -183,24 +129,67 @@
             </div>
           </div>
 
+          <p v-if="nominationOption === 'No'" class="field-note">The report will be in alphabetical order of name.</p>
+
           <div v-if="nominationOption === 'Yes'" class="nomination-upload">
-            <span class="field-label">Nomination Excel File</span>
-            <label class="excel-zone">
-              <FileSpreadsheet :size="24" />
-              <input ref="nominationInput" type="file" accept=".xlsx,.xls" @change="handleNominationUpload" />
-              <strong>Upload nomination workbook</strong>
-              <span>{{ nominationHint }}</span>
-            </label>
-            <div v-if="nominationFile" class="nomination-chip">
-              <FileSpreadsheet :size="17" />
-              <div>
-                <strong>{{ nominationFile.name }}</strong>
-                <span>{{ formatFileSize(nominationFile.size) }}</span>
-              </div>
-              <button type="button" aria-label="Remove nomination file" @click="removeNominationFile">
-                <XCircle :size="16" />
+            <span class="field-label">How do you want to add them?</span>
+            <div class="segmented">
+              <button type="button" :class="{ selected: nominationMode === 'upload' }" @click="setNominationMode('upload')">
+                <Upload :size="16" />
+                Upload file
+              </button>
+              <button type="button" :class="{ selected: nominationMode === 'paste' }" @click="setNominationMode('paste')">
+                <ClipboardPaste :size="16" />
+                Paste columns
               </button>
             </div>
+
+            <template v-if="nominationMode === 'upload'">
+              <label class="excel-zone" @dragover.prevent @drop.prevent="setNominationFile($event.dataTransfer.files[0])">
+                <FileSpreadsheet :size="24" />
+                <strong>Upload nomination file</strong>
+                <span>Excel (.xlsx) or CSV with Emp ID and Emp Name columns</span>
+                <input ref="nominationInput" type="file" accept=".xlsx,.csv" @change="setNominationFile($event.target.files[0])" />
+              </label>
+              <div v-if="nominationFile" class="nomination-chip">
+                <FileSpreadsheet :size="17" />
+                <div>
+                  <strong>{{ nominationFile.name }}</strong>
+                  <span>{{ formatFileSize(nominationFile.size) }}</span>
+                </div>
+                <button type="button" aria-label="Remove nomination file" @click="setNominationFile(null)">
+                  <XCircle :size="16" />
+                </button>
+              </div>
+            </template>
+
+            <template v-else>
+              <div class="paste-grid">
+                <label class="paste-column">
+                  <span class="field-label">Emp ID</span>
+                  <textarea
+                    v-model="pastedIds"
+                    rows="9"
+                    spellcheck="false"
+                    placeholder="Paste the Emp ID column"
+                    @paste="handlePaste"
+                    @input="clearReport"
+                  ></textarea>
+                </label>
+                <label class="paste-column">
+                  <span class="field-label">Emp Name</span>
+                  <textarea
+                    v-model="pastedNames"
+                    rows="9"
+                    spellcheck="false"
+                    placeholder="Paste the Emp Name column"
+                    @paste="handlePaste"
+                    @input="clearReport"
+                  ></textarea>
+                </label>
+              </div>
+              <p :class="['field-note', { problem: pasteCheck.problem }]">{{ pasteCheck.text }}</p>
+            </template>
           </div>
         </div>
       </section>
@@ -234,7 +223,7 @@
           <FileCheck :size="22" />
           <strong>{{ summary.totalUploadedAttendanceFiles }}</strong>
           <span>Uploaded Sessions</span>
-          <small>CSV sessions processed</small>
+          <small>Teams sessions processed</small>
         </div>
         <div class="summary-card" style="--delay: 140ms">
           <CheckCircle :size="22" />
@@ -245,8 +234,8 @@
         <div class="summary-card" style="--delay: 210ms">
           <XCircle :size="22" />
           <strong>{{ summary.absentCount }}</strong>
-          <span>Fully Absent</span>
-          <small>No qualifying sessions</small>
+          <span>Never Present</span>
+          <small>No Show in every session</small>
         </div>
         <div class="summary-card" style="--delay: 280ms">
           <Sparkles :size="22" />
@@ -260,25 +249,33 @@
         <div class="section-heading">
           <div>
             <h2>Preview of extracted report</h2>
-            <p>{{ exportReady ? 'Showing the first five rows from the generated report.' : 'Extract attendance to preview the report structure.' }}</p>
+            <p>{{ exportReady ? `First ${previewRows.length} of ${report.rows.length} rows. File name: ${fileName}` : 'Extract attendance to preview the report structure.' }}</p>
           </div>
         </div>
         <div v-if="previewRows.length" class="preview-table-wrap">
           <table class="preview-table">
             <thead>
               <tr>
-                <th>{{ attendanceType === 'Webex' ? 'Mail_Id' : 'Emp_Id' }}</th>
+                <th>Emp_Id</th>
                 <th>Emp_Name</th>
-                <th>{{ dateColumns[0] || 'Date' }}</th>
-                <th>Duration</th>
+                <template v-for="label in report.labels" :key="label">
+                  <th>{{ label }}</th>
+                  <th>Duration</th>
+                </template>
+                <th v-if="report.labels.length > 1">Status</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in previewRows" :key="`${row.id}-${row.name}`">
+              <tr v-for="(row, index) in previewRows" :key="index">
                 <td>{{ row.id }}</td>
                 <td>{{ row.name }}</td>
-                <td><span :class="['status-badge', row.status.toLowerCase()]">{{ row.status }}</span></td>
-                <td>{{ row.duration }}</td>
+                <template v-for="item in row.attendance" :key="item.label">
+                  <td><span :class="['status-badge', item.status === 'Present' ? 'present' : 'absent']">{{ item.status }}</span></td>
+                  <td>{{ formatDuration(item.minutes) }}</td>
+                </template>
+                <td v-if="report.labels.length > 1">
+                  <span :class="['status-badge', row.criteria === 'YES' ? 'present' : 'absent']">{{ row.criteria }}</span>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -294,15 +291,12 @@
 </template>
 
 <script>
-import ExcelJS from 'exceljs';
-import Papa from 'papaparse';
-import moment from 'moment';
 import {
   CheckCircle,
+  ClipboardPaste,
   Download,
   FileCheck,
   FileSpreadsheet,
-  Mail,
   RotateCcw,
   Sparkles,
   Timer,
@@ -310,15 +304,42 @@ import {
   Users,
   XCircle,
 } from 'lucide-vue-next';
+import {
+  arrangeSessions,
+  buildReport,
+  columnsToNominations,
+  decodeText,
+  formatDuration,
+  parseTeamsReport,
+  pastedRows,
+  reportFilename,
+  rowsToNominations,
+} from '../lib/attendance.js';
+import { buildWorkbook, readSheetRows } from '../lib/workbook.js';
+
+const emptyForm = () => ({
+  attendanceFiles: [],
+  nominationOption: '',
+  nominationMode: 'upload',
+  nominationFile: null,
+  pastedIds: '',
+  pastedNames: '',
+  minDurationStay: 0,
+  report: null,
+  fileName: '',
+  loading: false,
+  errorMessage: '',
+  successMessage: '',
+});
 
 export default {
   name: 'AttendanceReportGenerator',
   components: {
     CheckCircle,
+    ClipboardPaste,
     Download,
     FileCheck,
     FileSpreadsheet,
-    Mail,
     RotateCcw,
     Sparkles,
     Timer,
@@ -326,144 +347,103 @@ export default {
     Users,
     XCircle,
   },
-  data() {
-    return {
-      attendanceType: '',
-      attendanceFiles: [],
-      nominationOption: '',
-      nominationFile: null,
-      minDurationStay: 0,
-      sessions: [],
-      finalAttendance: [],
-      unmatchedRecords: [],
-      summary: {
-        totalNominatedEmployees: 0,
-        totalUploadedAttendanceFiles: 0,
-        presentCount: 0,
-        absentCount: 0,
-        unmatchedRecordsCount: 0,
-      },
-      loading: false,
-      exportReady: false,
-      errorMessage: '',
-      successMessage: '',
-      nominatedEmployees: [],
-    };
-  },
+  data: emptyForm,
   computed: {
-    canExtract() {
-      return (
-        this.attendanceType &&
-        this.attendanceFiles.length > 0 &&
-        this.nominationOption &&
-        (this.nominationOption === 'No' || this.nominationFile)
-      );
-    },
-    nominationHint() {
-      return this.attendanceType === 'Webex'
-        ? 'Expected columns: Emp Name, Emp Mail ID'
-        : 'Expected columns: Emp ID, Emp Name';
-    },
-    activeStep() {
-      if (this.exportReady) return 5;
-      if (this.loading) return 4;
-      if (this.nominationOption && (this.nominationOption === 'No' || this.nominationFile)) return 4;
-      if (this.attendanceFiles.length) return 3;
-      if (this.attendanceType) return 2;
-      return 1;
-    },
-    selectedTypeLabel() {
-      if (!this.attendanceType) return '';
-      return this.attendanceType === 'Teams' ? 'Microsoft Teams selected' : 'Cisco Webex selected';
+    exportReady() {
+      return Boolean(this.report);
     },
     selectedFilesCount() {
       return this.attendanceFiles.length;
     },
-    dateColumns() {
-      return this.sessions.map((session) => session.date);
+    nominationsReady() {
+      if (this.nominationOption === 'No') return true;
+      if (this.nominationOption !== 'Yes') return false;
+      return this.nominationMode === 'upload' ? Boolean(this.nominationFile) : !this.pasteCheck.problem && this.pasteCheck.count > 0;
+    },
+    canExtract() {
+      return this.attendanceFiles.length > 0 && this.nominationsReady;
+    },
+    nominationSummary() {
+      if (!this.nominationOption) return 'Awaiting selection';
+      if (this.nominationOption === 'No') return 'Alphabetical order';
+      return this.nominationMode === 'upload' ? 'From file' : 'Pasted columns';
+    },
+    pasteCheck() {
+      if (!this.pastedIds.trim() && !this.pastedNames.trim()) {
+        return { count: 0, problem: false, text: 'Paste each column in its box, or copy both columns together and paste them in either box.' };
+      }
+      try {
+        const { nominations, duplicates } = columnsToNominations(this.pastedIds, this.pastedNames);
+        const removed = duplicates ? ` ${duplicates} repeated ${duplicates === 1 ? 'entry' : 'entries'} will be left out.` : '';
+        return { count: nominations.length, problem: false, text: `${nominations.length} nominations ready.${removed}` };
+      } catch (error) {
+        return { count: 0, problem: true, text: error.message };
+      }
+    },
+    summary() {
+      const rows = this.report.rows;
+      const present = rows.filter((row) => row.presentCount > 0).length;
+      return {
+        totalNominatedEmployees: rows.length,
+        totalUploadedAttendanceFiles: this.report.labels.length,
+        presentCount: present,
+        absentCount: rows.length - present,
+        unmatchedRecordsCount: this.report.unmatched.length,
+      };
     },
     previewRows() {
-      if (!this.exportReady || !this.finalAttendance.length) return [];
-      const firstDate = this.dateColumns[0];
-      return this.finalAttendance.slice(0, 5).map((employee) => ({
-        id: this.attendanceType === 'Webex' ? this.getWebexExportEmail(employee.EMAIL) : employee.EMPID || '',
-        name: employee.NAME || '',
-        status: employee.Attendance[firstDate] || 'Absent',
-        duration: employee.Duration[firstDate] || '0 mins',
-      }));
+      return this.report ? this.report.rows.slice(0, 5) : [];
+    },
+    activeStep() {
+      if (this.exportReady) return 4;
+      if (this.loading || (this.attendanceFiles.length && this.nominationsReady)) return 3;
+      return this.attendanceFiles.length ? 2 : 1;
     },
     stepItems() {
       return [
-        { id: 1, label: 'Select Source', icon: Sparkles },
-        { id: 2, label: 'Upload Files', icon: Upload },
-        { id: 3, label: 'Nominations', icon: Users },
-        { id: 4, label: 'Extract', icon: FileCheck },
-        { id: 5, label: 'Export', icon: Download },
+        { id: 1, label: 'Upload Files', icon: Upload },
+        { id: 2, label: 'Nominations', icon: Users },
+        { id: 3, label: 'Extract', icon: FileCheck },
+        { id: 4, label: 'Export', icon: Download },
       ];
     },
   },
+  watch: {
+    minDurationStay() {
+      this.clearReport();
+    },
+  },
   methods: {
-    handleAttendanceTypeSelection(type) {
-      if (this.attendanceType && this.attendanceType !== type) {
-        this.attendanceFiles = [];
-        this.sessions = [];
-        this.finalAttendance = [];
-        this.unmatchedRecords = [];
-        this.exportReady = false;
-      }
-      this.attendanceType = type;
+    formatDuration,
+
+    clearReport() {
+      this.report = null;
+      this.errorMessage = '';
+      this.successMessage = '';
     },
 
-    handleAttendanceDrop(event, type) {
-      const files = Array.from(event.dataTransfer.files || []);
-      this.setAttendanceFiles(files, type);
+    showError(message) {
+      this.errorMessage = message;
+      this.successMessage = '';
     },
 
-    handleAttendanceUpload(event, type) {
-      const files = Array.from(event.target.files || []);
-      this.setAttendanceFiles(files, type, event.target);
-    },
-
-    setAttendanceFiles(files, type, inputElement = null) {
-      this.clearMessages();
+    addAttendanceFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (this.$refs.teamsInput) this.$refs.teamsInput.value = '';
       if (!files.length) return;
-
-      const invalidFile = files.find((file) => !this.isCsvFile(file));
-      if (invalidFile) {
-        this.showError(`"${invalidFile.name}" is not a valid CSV file.`);
-        if (inputElement) inputElement.value = '';
+      this.clearReport();
+      const invalid = files.find((file) => !/\.csv$/i.test(file.name));
+      if (invalid) {
+        this.showError(`"${invalid.name}" isn't a CSV file. Download the attendance report from Teams as CSV.`);
         return;
       }
-
-      this.handleAttendanceTypeSelection(type);
-      this.attendanceFiles = files;
-      this.sessions = [];
-      this.finalAttendance = [];
-      this.unmatchedRecords = [];
-      this.exportReady = false;
-
-      if (type === 'Teams' && this.$refs.webexInput) this.$refs.webexInput.value = '';
-      if (type === 'Webex' && this.$refs.teamsInput) this.$refs.teamsInput.value = '';
+      const known = new Set(this.attendanceFiles.map((file) => `${file.name}|${file.size}`));
+      this.attendanceFiles = [...this.attendanceFiles, ...files.filter((file) => !known.has(`${file.name}|${file.size}`))];
     },
 
     removeAttendanceFile(index) {
       this.attendanceFiles = this.attendanceFiles.filter((_, fileIndex) => fileIndex !== index);
-      this.sessions = [];
-      this.finalAttendance = [];
-      this.unmatchedRecords = [];
-      this.exportReady = false;
-      this.clearMessages();
-      if (!this.attendanceFiles.length) {
-        if (this.$refs.teamsInput) this.$refs.teamsInput.value = '';
-        if (this.$refs.webexInput) this.$refs.webexInput.value = '';
-      }
-    },
-
-    removeNominationFile() {
-      this.nominationFile = null;
-      this.exportReady = false;
-      this.clearMessages();
-      if (this.$refs.nominationInput) this.$refs.nominationInput.value = '';
+      this.clearReport();
     },
 
     formatFileSize(bytes) {
@@ -474,898 +454,93 @@ export default {
     },
 
     handleNominationOptionChange(option) {
-      this.clearMessages();
       this.nominationOption = option;
-      this.nominationFile = null;
-      this.nominatedEmployees = [];
-      this.finalAttendance = [];
-      this.unmatchedRecords = [];
-      this.exportReady = false;
-      if (this.$refs.nominationInput) this.$refs.nominationInput.value = '';
+      this.clearReport();
     },
 
-    handleNominationUpload(event) {
-      this.clearMessages();
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
+    setNominationMode(mode) {
+      this.nominationMode = mode;
+      this.clearReport();
+    },
 
-      if (!/\.(xlsx|xls)$/i.test(file.name)) {
-        this.showError('Invalid nomination file. Please upload an Excel file with .xlsx or .xls extension.');
-        event.target.value = '';
+    setNominationFile(file) {
+      if (this.$refs.nominationInput) this.$refs.nominationInput.value = '';
+      this.clearReport();
+      if (file && !/\.(xlsx|csv)$/i.test(file.name)) {
+        this.showError(`"${file.name}" can't be read. Save it as .xlsx or .csv and upload it again.`);
         return;
       }
-
-      this.nominationFile = file;
-      this.exportReady = false;
+      this.nominationFile = file || null;
     },
 
-    async extractTeamsAttendance(file) {
-      const rows = await this.parseTeamsCsvFile(file);
-      const date = this.extractTeamsDateFromFilename(file.name);
-      const participantStartIndex = rows.findIndex((row) =>
-        this.getTeamsRowCells(row).some((cell) => /^2\.\s*participants$/i.test(cell))
-      );
-
-      if (participantStartIndex === -1) {
-        throw new Error(`Invalid Teams attendance file. Could not find the "2. Participants" section in "${file.name}".`);
-      }
-
-      const participants = [];
-      let participantHeaders = [];
-
-      for (let index = participantStartIndex + 1; index < rows.length; index += 1) {
-        const cells = this.getTeamsRowCells(rows[index]);
-        if (!cells.length) continue;
-
-        const joined = cells.join(' ').trim();
-        if (/^\d+\.\s+/.test(joined) && !/^2\.\s*participants$/i.test(joined)) break;
-
-        const lowerCells = cells.map((cell) => cell.toLowerCase());
-        if (this.isTeamsParticipantHeader(lowerCells)) {
-          participantHeaders = lowerCells;
-          continue;
-        }
-
-        const participant = this.extractTeamsParticipantFromCells(cells, participantHeaders, date);
-        if (participant && (participant.NAME || participant.EMAIL || participant.EMPID)) {
-          participants.push(participant);
-        }
-      }
-
-      const mergedParticipants = this.mergeDuplicateParticipants(participants, 'Teams');
-      if (!mergedParticipants.length) {
-        throw new Error(`No participants found in "${file.name}".`);
-      }
-
-      return {
-        date,
-        source: 'Teams',
-        participants: mergedParticipants,
-      };
+    /** Both columns copied together fill both boxes; a single column is pasted as usual. */
+    handlePaste(event) {
+      const rows = pastedRows(event.clipboardData ? event.clipboardData.getData('text') : '').filter((row) => row.some(Boolean));
+      if (rows.filter((row) => row.filter(Boolean).length > 1).length < rows.length / 2) return;
+      const { nominations } = rowsToNominations(rows, { keepDuplicates: true });
+      if (!nominations.length) return;
+      event.preventDefault();
+      this.pastedIds = nominations.map((item) => item.id).join('\n');
+      this.pastedNames = nominations.map((item) => item.name).join('\n');
+      this.clearReport();
     },
 
-    async extractWebexAttendance(file) {
-      const rows = await this.parseCsvFile(file, 'Webex');
-      const normalizedRows = rows.map((row) => this.normalizeRow(row)).filter((row) => Object.keys(row).length);
-
-      if (!this.hasWebexColumns(normalizedRows)) {
-        throw new Error(`Invalid Webex attendance file. Expected Meeting Start Time, Display Name, Attendee Email, and Attendance Duration columns in "${file.name}".`);
+    async loadNominations() {
+      if (this.nominationOption !== 'Yes') return { nominations: null, duplicates: 0 };
+      if (this.nominationMode === 'paste') return columnsToNominations(this.pastedIds, this.pastedNames);
+      const rows = await readSheetRows(await this.nominationFile.arrayBuffer(), this.nominationFile.name);
+      const result = rowsToNominations(rows);
+      if (!result.nominations.length) {
+        throw new Error(`No nominations were found in "${this.nominationFile.name}". It needs an Emp ID column and an Emp Name column.`);
       }
-
-      let sessionDate = '';
-      const participants = [];
-
-      normalizedRows.forEach((row) => {
-        const meetingStartTime = this.pickValue(row, ['meeting start time', 'start time', 'meeting date']);
-        const displayName = this.pickValue(row, ['display name', 'name', 'attendee name']);
-        const email = this.pickValue(row, ['attendee email', 'email', 'email address']);
-        const duration = this.pickValue(row, ['attendance duration', 'duration', 'attended duration']);
-
-        if (!sessionDate && meetingStartTime) sessionDate = this.extractWebexDate(meetingStartTime, file.name);
-        if (!displayName && !email) return;
-
-        participants.push({
-          EMPID: '',
-          NAME: displayName || email,
-          EMAIL: email || '',
-          RAW_EMAIL: email || '',
-          DURATION: duration || '0 mins',
-          DURATION_MINUTES: this.convertDurationToMinutes(duration),
-          DATE: '',
-        });
-      });
-
-      const mergedParticipants = this.mergeDuplicateParticipants(participants, 'Webex').map((participant) => ({
-        ...participant,
-        DATE: sessionDate,
-      }));
-
-      if (!mergedParticipants.length) {
-        throw new Error(`No participants found in "${file.name}".`);
-      }
-
-      return {
-        date: sessionDate || this.extractWebexDate('', file.name),
-        source: 'Webex',
-        participants: mergedParticipants,
-      };
-    },
-
-    async extractNomination() {
-      if (this.nominationOption !== 'Yes') return [];
-
-      try {
-        const workbook = new ExcelJS.Workbook();
-        const buffer = await this.nominationFile.arrayBuffer();
-        await workbook.xlsx.load(buffer);
-
-        const worksheet = workbook.worksheets[0];
-        if (!worksheet) throw new Error('Invalid nomination file. No worksheet was found.');
-
-        const nominations = [];
-        worksheet.eachRow((row, rowNumber) => {
-          const first = this.cellText(row.getCell(1));
-          const second = this.cellText(row.getCell(2));
-          if (!first && !second) return;
-          if (rowNumber === 1 && this.looksLikeHeader(first, second)) return;
-
-          if (this.attendanceType === 'Teams') {
-            if (!first || !second) return;
-            nominations.push({
-              EMPID: first,
-              NAME: second,
-              EMAIL: '',
-              Attendance: {},
-              Duration: {},
-            });
-          } else {
-            if (!first || !second || !this.looksLikeEmail(second)) return;
-            nominations.push({
-              EMPID: '',
-              NAME: first,
-              EMAIL: second,
-              Attendance: {},
-              Duration: {},
-            });
-          }
-        });
-
-        if (!nominations.length) {
-          throw new Error(
-            this.attendanceType === 'Teams'
-              ? 'Invalid nomination file. Teams nomination must have Emp ID in column 1 and Emp Name in column 2.'
-              : 'Invalid nomination file. Webex nomination must have Emp Name in column 1 and Emp Mail ID in column 2.'
-          );
-        }
-
-        return this.mergeNominations(nominations);
-      } catch (error) {
-        if (error.message && error.message.startsWith('Invalid nomination file')) throw error;
-        throw new Error('Invalid nomination file. Please check the workbook format.');
-      }
+      return result;
     },
 
     async prepareFinalAttendance() {
       if (!this.canExtract) return;
-
+      this.clearReport();
       this.loading = true;
-      this.clearMessages();
-      this.sessions = [];
-      this.finalAttendance = [];
-      this.unmatchedRecords = [];
-      this.exportReady = false;
-
       try {
-        const sessionPromises = this.attendanceFiles.map((file) =>
-          this.attendanceType === 'Teams' ? this.extractTeamsAttendance(file) : this.extractWebexAttendance(file)
+        const reports = await Promise.all(
+          this.attendanceFiles.map(async (file) => parseTeamsReport(decodeText(await file.arrayBuffer()), file.name))
         );
-        const extractedSessions = await Promise.all(sessionPromises);
-        this.sessions = this.assignUniqueSortedDates(extractedSessions).map((session) => ({
-          ...session,
-          participants: this.mergeDuplicateParticipants(session.participants, session.source),
-        }));
-        this.nominatedEmployees = await this.extractNomination();
+        const { sessions, skipped } = arrangeSessions(reports);
+        const { nominations, duplicates } = await this.loadNominations();
+        this.report = {
+          ...buildReport({ sessions, nominations, minimumMinutes: this.minDurationStay }),
+          hasNominations: Boolean(nominations),
+        };
+        this.fileName = reportFilename(sessions);
 
-        const sessionDates = this.sessions.map((session) => session.date);
-        const employeeMap = new Map();
-
-        if (this.nominationOption === 'Yes') {
-          this.nominatedEmployees.forEach((employee) => {
-            const key = this.buildParticipantKey(employee, this.attendanceType);
-            employeeMap.set(key, {
-              EMPID: employee.EMPID || '',
-              NAME: employee.NAME || '',
-              EMAIL: employee.EMAIL || '',
-              Attendance: this.emptyAttendance(sessionDates),
-              Duration: this.emptyDuration(sessionDates),
-            });
-          });
-        } else {
-          this.sessions.forEach((session) => {
-            session.participants.forEach((participant) => {
-              const key = this.buildParticipantKey(participant, session.source);
-              if (!key || employeeMap.has(key)) return;
-              employeeMap.set(key, {
-                EMPID: participant.EMPID || '',
-                NAME: participant.NAME || '',
-                EMAIL: participant.EMAIL || '',
-                Attendance: this.emptyAttendance(sessionDates),
-                Duration: this.emptyDuration(sessionDates),
-              });
-            });
-          });
-        }
-
-        this.sessions.forEach((session) => {
-          const participantMap = new Map(session.participants.map((participant) => [this.buildParticipantKey(participant, session.source), participant]));
-          const webexEmailMap = new Map();
-          if (session.source === 'Webex') {
-            session.participants.forEach((participant) => {
-              const emailKey = this.normalizeEmail(participant.EMAIL);
-              if (this.isRealEmail(emailKey)) webexEmailMap.set(emailKey, participant);
-            });
-          }
-
-          employeeMap.forEach((employee, key) => {
-            const participant =
-              participantMap.get(key) ||
-              (session.source === 'Webex' ? webexEmailMap.get(this.normalizeEmail(employee.EMAIL)) : null);
-            const durationMinutes = participant ? Number(participant.DURATION_MINUTES || 0) : 0;
-            employee.Attendance[session.date] = durationMinutes >= Number(this.minDurationStay) ? 'Present' : 'Absent';
-            employee.Duration[session.date] = this.formatDurationFromMinutes(durationMinutes);
-            if (participant && this.attendanceType === 'Webex' && !this.isRealEmail(employee.EMAIL)) {
-              employee.EMAIL = this.getPreferredWebexEmail(employee.EMAIL, participant.EMAIL);
-            } else if (participant && !employee.EMAIL) {
-              employee.EMAIL = participant.EMAIL || '';
-            }
-            if (participant && !employee.EMPID) employee.EMPID = participant.EMPID || '';
-            if (participant && !employee.NAME) employee.NAME = participant.NAME || '';
-          });
-        });
-
-        this.finalAttendance = Array.from(employeeMap.values());
-        this.unmatchedRecords = this.findUnmatchedRecords();
-        this.updateSummary();
-        this.exportReady = true;
-        this.successMessage = 'Attendance extracted successfully. You can export the Excel report now.';
+        const notes = [];
+        if (skipped.length) notes.push(`Skipped ${skipped.join(', ')} because it's the same report as another file.`);
+        if (duplicates) notes.push(`Left out ${duplicates} repeated ${duplicates === 1 ? 'nomination' : 'nominations'}.`);
+        const undated = sessions.filter((session) => !session.day).map((session) => session.filename);
+        if (undated.length) notes.push(`No date was found in ${undated.join(', ')}.`);
+        this.successMessage = ['Attendance is ready. You can export the Excel report now.', ...notes].join(' ');
       } catch (error) {
-        this.showError(error.message || 'Unable to extract attendance. Please check the uploaded files.');
+        this.showError(error.message || 'The attendance could not be extracted. Check the uploaded files.');
       } finally {
         this.loading = false;
       }
     },
 
-    findUnmatchedRecords() {
-      if (this.nominationOption !== 'Yes') return [];
-
-      const nominatedKeys = new Set(this.nominatedEmployees.map((employee) => this.buildParticipantKey(employee, this.attendanceType)));
-      const nominatedEmailKeys = new Set(this.nominatedEmployees.map((employee) => this.normalizeEmail(employee.EMAIL)).filter(Boolean));
-      const unmatchedMap = new Map();
-
-      this.sessions.forEach((session) => {
-        session.participants.forEach((participant) => {
-          const key = this.buildParticipantKey(participant, session.source);
-          const emailKey = this.normalizeEmail(participant.EMAIL);
-          const isMatchedByEmail = session.source === 'Webex' && this.isRealEmail(emailKey) && nominatedEmailKeys.has(emailKey);
-          if (!key || nominatedKeys.has(key) || isMatchedByEmail) return;
-
-          const recordKey = `${session.date}|${key}`;
-          const existing = unmatchedMap.get(recordKey);
-          if (existing) {
-            existing.DURATION_MINUTES += Number(participant.DURATION_MINUTES || 0);
-            existing.Duration = this.formatDurationFromMinutes(existing.DURATION_MINUTES);
-            if (session.source === 'Webex') existing.EMAIL = this.getPreferredWebexEmail(existing.EMAIL, participant.EMAIL);
-            return;
-          }
-
-          unmatchedMap.set(recordKey, {
-            EMPID: participant.EMPID || '',
-            NAME: participant.NAME || '',
-            EMAIL: session.source === 'Webex' ? this.getPreferredWebexEmail('', participant.EMAIL) : participant.EMAIL || '',
-            Date: session.date,
-            Duration: this.formatDurationFromMinutes(participant.DURATION_MINUTES || 0),
-            DURATION_MINUTES: Number(participant.DURATION_MINUTES || 0),
-            Source: session.source,
-          });
-        });
-      });
-
-      return Array.from(unmatchedMap.values());
-    },
-
-    filterParticipantsByMinimumStay(participants) {
-      return participants.filter((participant) => Number(participant.DURATION_MINUTES || 0) >= Number(this.minDurationStay));
-    },
-
-    normalizeText(value) {
-      return String(value || '').trim().replace(/\./g, '').replace(/\s+/g, ' ').toLowerCase();
-    },
-
-    normalizeEmail(value) {
-      return String(value || '').trim().toLowerCase();
-    },
-
-    normalizeEmpId(value) {
-      return String(value || '').trim().toLowerCase();
-    },
-
-    isGuestWebexEmail(value) {
-      return this.normalizeEmail(value).includes('guest.webex.localhost');
-    },
-
-    isRealEmail(value) {
-      const email = this.normalizeEmail(value);
-      return email.includes('@') && !this.isGuestWebexEmail(email);
-    },
-
-    getPreferredWebexEmail(currentEmail, nextEmail) {
-      if (this.isRealEmail(currentEmail)) return this.normalizeEmail(currentEmail);
-      if (this.isRealEmail(nextEmail)) return this.normalizeEmail(nextEmail);
-      if (this.normalizeEmail(currentEmail) === 'guest' || this.isGuestWebexEmail(currentEmail)) return 'guest';
-      if (this.normalizeEmail(nextEmail) === 'guest' || this.isGuestWebexEmail(nextEmail)) return 'guest';
-      return this.normalizeEmail(currentEmail || nextEmail) || 'guest';
-    },
-
-    getWebexExportEmail(email) {
-      return this.isRealEmail(email) ? this.normalizeEmail(email) : 'guest';
-    },
-
-    buildParticipantKey(participant, source = this.attendanceType) {
-      if (source === 'Teams') {
-        return this.normalizeEmpId(participant.EMPID) || this.normalizeText(participant.NAME);
-      }
-      return this.normalizeText(participant.NAME) || this.normalizeEmail(participant.EMAIL);
-    },
-
-    mergeDuplicateParticipants(participants, source = this.attendanceType) {
-      const participantMap = new Map();
-
-      participants.forEach((participant) => {
-        const key = this.buildParticipantKey(participant, source);
-        if (!key) return;
-
-        const durationMinutes = Number(participant.DURATION_MINUTES || 0);
-        const existing = participantMap.get(key);
-        if (existing) {
-          existing.DURATION_MINUTES += durationMinutes;
-          existing.DURATION = this.formatDurationFromMinutes(existing.DURATION_MINUTES);
-          if (source === 'Webex') {
-            existing.EMAIL = this.getPreferredWebexEmail(existing.EMAIL, participant.EMAIL);
-          } else if (!existing.EMAIL) {
-            existing.EMAIL = participant.EMAIL || '';
-          }
-          if (!existing.EMPID) existing.EMPID = participant.EMPID || '';
-          if (!existing.NAME) existing.NAME = participant.NAME || '';
-          return;
-        }
-
-        const email = source === 'Webex' ? this.getPreferredWebexEmail('', participant.EMAIL) : participant.EMAIL || '';
-        participantMap.set(key, {
-          EMPID: participant.EMPID || '',
-          NAME: participant.NAME || '',
-          EMAIL: email,
-          RAW_EMAIL: participant.RAW_EMAIL || participant.EMAIL || '',
-          DURATION: this.formatDurationFromMinutes(durationMinutes),
-          DURATION_MINUTES: durationMinutes,
-          DATE: participant.DATE || '',
-        });
-      });
-
-      return Array.from(participantMap.values());
-    },
-
-    mergeNominations(nominations) {
-      const map = new Map();
-      nominations.forEach((employee) => {
-        const key = this.buildParticipantKey(employee, this.attendanceType);
-        if (key && !map.has(key)) map.set(key, employee);
-      });
-      return Array.from(map.values());
-    },
-
-    convertDurationToMinutes(value) {
-      if (value === null || value === undefined) return 0;
-      if (typeof value === 'number') return Math.round(value);
-
-      const text = String(value).trim().toLowerCase();
-      if (!text) return 0;
-      if (/^\d+(\.\d+)?$/.test(text)) return Math.round(Number(text));
-
-      const timeMatch = text.match(/^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/);
-      if (timeMatch) {
-        const first = Number(timeMatch[1]);
-        const second = Number(timeMatch[2]);
-        const third = Number(timeMatch[3] || 0);
-        return timeMatch[3] ? first * 60 + second + Math.ceil(third / 60) : first * 60 + second;
-      }
-
-      let minutes = 0;
-      const hours = text.match(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hour|hours)/);
-      const mins = text.match(/(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes)/);
-      const secs = text.match(/(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds)/);
-
-      if (hours) minutes += Number(hours[1]) * 60;
-      if (mins) minutes += Number(mins[1]);
-      if (secs) minutes += Number(secs[1]) / 60;
-
-      return Math.ceil(minutes);
-    },
-
-    formatDurationFromMinutes(totalMinutes) {
-      const mins = Math.round(Number(totalMinutes) || 0);
-      const hours = Math.floor(mins / 60);
-      const remainingMinutes = mins % 60;
-
-      if (hours === 0) return `${remainingMinutes} mins`;
-      if (remainingMinutes === 0) return `${hours}hr`;
-      return `${hours}hr ${remainingMinutes} mins`;
-    },
-
-    formatMinutes(value) {
-      return this.formatDurationFromMinutes(value);
-    },
-
-    extractTeamsDateFromFilename(filename) {
-      const cleanName = filename.replace(/\.[^.]+$/, '');
-      const dateMatch = cleanName.match(/(\d{1,2})[-_/](\d{1,2})[-_/](\d{2,4})/);
-      if (dateMatch) {
-        return moment(dateMatch[0], ['M-D-YY', 'M-D-YYYY', 'M/D/YY', 'M/D/YYYY', 'M_D_YY', 'M_D_YYYY']).format('DD-MMM-YY');
-      }
-      return moment().format('DD-MMM-YY');
-    },
-
-    extractDateFromFilename(filename) {
-      const cleanName = String(filename || '').replace(/\.[^.]+$/, '');
-      const dateMatch = cleanName.match(/(\d{1,2})[-_/](\d{1,2})[-_/](\d{2,4})/);
-      if (dateMatch) {
-        const parsed = moment(dateMatch[0], ['M-D-YY', 'M-D-YYYY', 'M/D/YY', 'M/D/YYYY', 'M_D_YY', 'M_D_YYYY'], true);
-        if (parsed.isValid()) return parsed.format('DD-MMM-YY');
-      }
-      return moment().format('DD-MMM-YY');
-    },
-
-    extractWebexDate(value, filename = '') {
-      const cleaned = String(value || '')
-        .replace(/^="/, '')
-        .replace(/^=/, '')
-        .replace(/"$/g, '')
-        .replace(/"/g, '')
-        .trim();
-      const parsed = moment(cleaned, [
-        moment.ISO_8601,
-        'M/D/YYYY, h:mm:ss A',
-        'M/D/YYYY h:mm:ss A',
-        'MM/DD/YYYY, h:mm:ss A',
-        'MM/DD/YYYY h:mm:ss A',
-        'M/D/YY, h:mm:ss A',
-        'M/D/YY h:mm:ss A',
-        'YYYY-MM-DD HH:mm:ss',
-      ], true);
-
-      if (parsed.isValid()) return parsed.format('DD-MMM-YY');
-      return this.extractDateFromFilename(filename);
-    },
-
     async exportExcel() {
-      if (!this.exportReady) return;
-
-      const workbook = new ExcelJS.Workbook();
-      const worksheet = workbook.addWorksheet('Attendance Report');
-      const dateColumns = this.sessions.map((session) => session.date);
-      const idHeader = this.attendanceType === 'Webex' ? 'Mail_Id' : 'Emp_Id';
-      const header = [idHeader, 'Emp_Name'];
-
-      dateColumns.forEach((date) => {
-        header.push(date, 'Duration');
-      });
-
-      worksheet.addRow(header);
-      this.finalAttendance.forEach((employee) => {
-        const row = [this.attendanceType === 'Webex' ? this.getWebexExportEmail(employee.EMAIL) : employee.EMPID || '', employee.NAME || ''];
-        dateColumns.forEach((date) => {
-          row.push(employee.Attendance[date] || 'Absent', employee.Duration[date] || '0 mins');
-        });
-        worksheet.addRow(row);
-      });
-
-      worksheet.autoFilter = {
-        from: { row: 1, column: 1 },
-        to: { row: 1, column: header.length },
-      };
-      worksheet.views = [{ state: 'frozen', ySplit: 1 }];
-      this.styleMainWorksheet(worksheet, header.length);
-
-      if (this.nominationOption === 'Yes') {
-        worksheet.addRow([]);
-        const titleRow = worksheet.addRow(['These are the unmatched records']);
-        titleRow.font = { bold: true, color: { argb: 'FF111827' } };
-        titleRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF59E0B' } };
-        worksheet.mergeCells(titleRow.number, 1, titleRow.number, 6);
-        titleRow.eachCell((cell) => this.applyBorder(cell));
-
-        const unmatchedIdHeader = this.attendanceType === 'Webex' ? 'Mail_Id' : 'Emp_Id';
-        if (this.unmatchedRecords.length) {
-          const unmatchedHeader = worksheet.addRow([unmatchedIdHeader, 'Emp_Name', 'Email', 'Date', 'Duration', 'Source']);
-          unmatchedHeader.font = { bold: true, color: { argb: 'FF111827' } };
-          unmatchedHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFBBF24' } };
-          unmatchedHeader.eachCell((cell) => {
-            cell.alignment = { horizontal: 'center', vertical: 'middle' };
-            this.applyBorder(cell);
-          });
-
-          this.unmatchedRecords.forEach((record) => {
-            const row = worksheet.addRow([
-              this.attendanceType === 'Webex' ? this.getWebexExportEmail(record.EMAIL) : record.EMPID,
-              record.NAME,
-              this.attendanceType === 'Webex' ? this.getWebexExportEmail(record.EMAIL) : record.EMAIL,
-              record.Date,
-              record.Duration,
-              record.Source,
-            ]);
-            row.eachCell((cell, colNumber) => {
-              cell.alignment = { horizontal: colNumber <= 3 ? 'left' : 'center', vertical: 'middle' };
-              this.applyBorder(cell);
-            });
-          });
-        } else {
-          const noRecordRow = worksheet.addRow(['No unmatched records found']);
-          worksheet.mergeCells(noRecordRow.number, 1, noRecordRow.number, 6);
-          noRecordRow.eachCell((cell) => this.applyBorder(cell));
-        }
-      }
-
-      this.autoFitColumns(worksheet);
-
-      const buffer = await workbook.xlsx.writeBuffer();
-      const blob = new Blob([buffer], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      });
-      const url = URL.createObjectURL(blob);
+      if (!this.report) return;
+      const buffer = await buildWorkbook(this.report).xlsx.writeBuffer();
+      const url = URL.createObjectURL(
+        new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+      );
       const link = document.createElement('a');
       link.href = url;
-      link.download = `Attendance_Report_${moment().format('YYYYMMDD_HHmm')}.xlsx`;
+      link.download = this.fileName;
       link.click();
-      URL.revokeObjectURL(url);
-      this.successMessage = 'Excel report exported successfully.';
-    },
-
-    styleMainWorksheet(worksheet, headerLength) {
-      const mainHeader = worksheet.getRow(1);
-      mainHeader.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-      mainHeader.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
-      mainHeader.alignment = { horizontal: 'center', vertical: 'middle' };
-
-      worksheet.eachRow((row, rowNumber) => {
-        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-          if (colNumber > headerLength) return;
-          this.applyBorder(cell);
-          if (rowNumber === 1) return;
-
-          if (colNumber <= 2) {
-            cell.alignment = { horizontal: 'left', vertical: 'middle' };
-            return;
-          }
-
-          cell.alignment = { horizontal: 'center', vertical: 'middle' };
-          const isDurationColumn = colNumber >= 4 && colNumber % 2 === 0;
-          if (isDurationColumn) {
-            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F4F6' } };
-          } else if (cell.value === 'Present') {
-            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC6EFCE' } };
-          } else if (cell.value === 'Absent') {
-            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC7CE' } };
-          }
-        });
-      });
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.successMessage = `Exported ${this.fileName}`;
     },
 
     resetForm() {
-      this.attendanceType = '';
-      this.attendanceFiles = [];
-      this.nominationOption = '';
-      this.nominationFile = null;
-      this.minDurationStay = 0;
-      this.sessions = [];
-      this.finalAttendance = [];
-      this.unmatchedRecords = [];
-      this.nominatedEmployees = [];
-      this.exportReady = false;
-      this.loading = false;
-      this.clearMessages();
-      this.summary = {
-        totalNominatedEmployees: 0,
-        totalUploadedAttendanceFiles: 0,
-        presentCount: 0,
-        absentCount: 0,
-        unmatchedRecordsCount: 0,
-      };
-
-      if (this.$refs.teamsInput) this.$refs.teamsInput.value = '';
-      if (this.$refs.webexInput) this.$refs.webexInput.value = '';
-      if (this.$refs.nominationInput) this.$refs.nominationInput.value = '';
-    },
-
-    parseTeamsCsvFile(file) {
-      return new Promise((resolve, reject) => {
-        Papa.parse(file, {
-          header: true,
-          skipEmptyLines: false,
-          dynamicTyping: false,
-          transformHeader: (header) => String(header || '').trim(),
-          complete: (result) => {
-            resolve(result.data || []);
-          },
-          error: () => reject(new Error(`Invalid Teams attendance file. Unable to read "${file.name}".`)),
-        });
-      });
-    },
-
-    parseCsvFile(file) {
-      return new Promise((resolve, reject) => {
-        Papa.parse(file, {
-          header: true,
-          skipEmptyLines: true,
-          dynamicTyping: false,
-          transformHeader: (header) => String(header || '').trim(),
-          complete: (result) => resolve(result.data || []),
-          error: () => reject(new Error(`Invalid Webex attendance file. Unable to read "${file.name}".`)),
-        });
-      });
-    },
-
-    getTeamsRowCells(row) {
-      const rawValues = [];
-
-      Object.entries(row || {}).forEach(([key, value]) => {
-        if (key && key !== '__parsed_extra' && this.shouldKeepTeamsHeaderKey(key)) rawValues.push(key);
-        if (key === '__parsed_extra' && Array.isArray(value)) {
-          rawValues.push(...value);
-          return;
-        }
-        rawValues.push(value);
-      });
-
-      return rawValues
-        .flatMap((value) => String(value ?? '').split('\t'))
-        .map((value) => value.replace(/^"|"$/g, '').trim())
-        .filter(Boolean);
-    },
-
-    shouldKeepTeamsHeaderKey(key) {
-      const value = String(key || '').trim().toLowerCase();
-      return /^2\.\s*participants$/.test(value) || /^name$/.test(value) || value.includes('email') || value.includes('duration');
-    },
-
-    isTeamsParticipantHeader(lowerCells) {
-      const joined = lowerCells.join(' ');
-      return (
-        lowerCells.includes('name') ||
-        joined.includes('full name') ||
-        joined.includes('participant')
-      ) && (
-        joined.includes('email') ||
-        joined.includes('duration') ||
-        joined.includes('in-meeting')
-      );
-    },
-
-    extractTeamsParticipantFromCells(cells, lowerHeaders, date) {
-      const rowByHeader = this.mapTeamsCellsByHeader(cells, lowerHeaders);
-      const email = this.findTeamsEmail(cells, rowByHeader);
-      const duration = this.findTeamsDuration(cells, rowByHeader);
-      const name =
-        rowByHeader.name ||
-        rowByHeader['full name'] ||
-        rowByHeader['display name'] ||
-        rowByHeader['participant name'] ||
-        rowByHeader['user name'] ||
-        this.findTeamsName(cells, email, duration);
-
-      if (!name && !email) return null;
-
-      const durationMinutes = this.convertDurationToMinutes(duration);
-      const empId = this.extractEmpIdFromEmail(email) || this.extractEmpIdFromText(name);
-
-      return {
-        EMPID: empId || name || email,
-        NAME: name || email || empId,
-        EMAIL: email || '',
-        DURATION: this.formatMinutes(durationMinutes),
-        DURATION_MINUTES: durationMinutes,
-        DATE: date,
-      };
-    },
-
-    mapTeamsCellsByHeader(cells, lowerHeaders) {
-      if (!lowerHeaders.length) return {};
-
-      return lowerHeaders.reduce((mapped, header, index) => {
-        const normalizedHeader = this.normalizeTeamsHeader(header);
-        if (normalizedHeader && cells[index] !== undefined) {
-          mapped[normalizedHeader] = cells[index];
-        }
-        return mapped;
-      }, {});
-    },
-
-    normalizeTeamsHeader(header) {
-      const value = String(header || '').trim().toLowerCase();
-      if (['name', 'full name', 'display name', 'participant name', 'user name'].includes(value)) return value;
-      if (value.includes('email') || value.includes('upn')) return 'email';
-      if (value.includes('duration') || value.includes('in-meeting')) return 'duration';
-      return value;
-    },
-
-    findTeamsEmail(cells, rowByHeader) {
-      if (rowByHeader.email) return rowByHeader.email;
-      return cells.find((cell) => this.looksLikeEmail(cell)) || '';
-    },
-
-    findTeamsDuration(cells, rowByHeader) {
-      if (rowByHeader.duration) return rowByHeader.duration;
-      return (
-        cells.find((cell) =>
-          /(\d+\s*(h|hr|hrs|hour|hours|min|mins|minute|minutes|sec|secs|second|seconds)\b)|(^\d{1,2}:\d{1,2}(:\d{1,2})?$)/i.test(cell)
-        ) || ''
-      );
-    },
-
-    findTeamsName(cells, email, duration) {
-      const ignored = new Set([email, duration].filter(Boolean));
-      return (
-        cells.find((cell) => {
-          if (ignored.has(cell)) return false;
-          if (this.looksLikeEmail(cell)) return false;
-          if (/^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}/.test(cell)) return false;
-          if (/^\d{1,2}:\d{2}/.test(cell)) return false;
-          if (/^(organizer|presenter|attendee)$/i.test(cell)) return false;
-          return /[a-z]/i.test(cell);
-        }) || ''
-      );
-    },
-
-    hasWebexColumns(rows) {
-      if (!rows.length) return false;
-      const keys = new Set(Object.keys(rows[0] || {}));
-      const hasStart = ['meeting start time', 'start time', 'meeting date'].some((key) => keys.has(key));
-      const hasName = ['display name', 'name', 'attendee name'].some((key) => keys.has(key));
-      const hasEmail = ['attendee email', 'email', 'email address'].some((key) => keys.has(key));
-      const hasDuration = ['attendance duration', 'duration', 'attended duration'].some((key) => keys.has(key));
-      return hasStart && hasName && hasEmail && hasDuration;
-    },
-
-    assignUniqueSortedDates(sessions) {
-      const sorted = [...sessions].sort((a, b) => {
-        const dateA = moment(a.date, 'DD-MMM-YY');
-        const dateB = moment(b.date, 'DD-MMM-YY');
-        return dateA.valueOf() - dateB.valueOf();
-      });
-      const counts = {};
-
-      return sorted.map((session) => {
-        const baseDate = session.date;
-        counts[baseDate] = (counts[baseDate] || 0) + 1;
-        const uniqueDate = counts[baseDate] === 1 ? baseDate : `${baseDate} (${counts[baseDate]})`;
-        return {
-          ...session,
-          date: uniqueDate,
-          participants: session.participants.map((participant) => ({
-            ...participant,
-            DATE: uniqueDate,
-          })),
-        };
-      });
-    },
-
-    getEmployeeKey(employee) {
-      return this.buildParticipantKey(employee, this.attendanceType);
-    },
-
-    emptyAttendance(dates) {
-      return dates.reduce((attendance, date) => {
-        attendance[date] = 'Absent';
-        return attendance;
-      }, {});
-    },
-
-    emptyDuration(dates) {
-      return dates.reduce((duration, date) => {
-        duration[date] = '0 mins';
-        return duration;
-      }, {});
-    },
-
-    updateSummary() {
-      const presentCount = this.finalAttendance.filter((employee) =>
-        Object.values(employee.Attendance).some((status) => status === 'Present')
-      ).length;
-
-      this.summary = {
-        totalNominatedEmployees: this.finalAttendance.length,
-        totalUploadedAttendanceFiles: this.attendanceFiles.length,
-        presentCount,
-        absentCount: this.finalAttendance.length - presentCount,
-        unmatchedRecordsCount: this.unmatchedRecords.length,
-      };
-    },
-
-    normalizeRow(row) {
-      return Object.entries(row || {}).reduce((normalized, [key, value]) => {
-        const cleanKey = String(key || '').trim().toLowerCase();
-        if (cleanKey) normalized[cleanKey] = typeof value === 'string' ? value.trim() : value;
-        return normalized;
-      }, {});
-    },
-
-    pickValue(row, possibleKeys) {
-      const foundKey = possibleKeys.find((key) => Object.prototype.hasOwnProperty.call(row, key));
-      return foundKey ? String(row[foundKey] || '').trim() : '';
-    },
-
-    cellText(cell) {
-      if (!cell || cell.value === null || cell.value === undefined) return '';
-      if (typeof cell.value === 'object') {
-        if (cell.value.text) return String(cell.value.text).trim();
-        if (cell.value.result) return String(cell.value.result).trim();
-        if (cell.value.richText) return cell.value.richText.map((item) => item.text).join('').trim();
-      }
-      return String(cell.value).trim();
-    },
-
-    extractEmpIdFromEmail(email) {
-      const value = String(email || '').trim().toLowerCase();
-      if (!value.includes('@hexaware.com')) return '';
-      const localPart = value.split('@')[0];
-      const digitMatch = localPart.match(/\d{4,}/);
-      return digitMatch ? digitMatch[0] : localPart;
-    },
-
-    extractEmpIdFromText(text) {
-      const match = String(text || '').match(/\b\d{4,}\b/);
-      return match ? match[0] : '';
-    },
-
-    looksLikeHeader(first, second) {
-      const text = `${first} ${second}`.toLowerCase();
-      return /emp|employee|name|mail|email|id/.test(text);
-    },
-
-    looksLikeEmail(value) {
-      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
-    },
-
-    isCsvFile(file) {
-      return /\.csv$/i.test(file.name) || file.type === 'text/csv';
-    },
-
-    applyBorder(cell) {
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-        left: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-        bottom: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-        right: { style: 'thin', color: { argb: 'FFD1D5DB' } },
-      };
-    },
-
-    autoFitColumns(worksheet) {
-      worksheet.columns.forEach((column) => {
-        let maxLength = 12;
-        column.eachCell({ includeEmpty: true }, (cell) => {
-          const value = cell.value ? String(cell.value) : '';
-          maxLength = Math.max(maxLength, value.length + 2);
-        });
-        column.width = Math.min(maxLength, 38);
-      });
-    },
-
-    showError(message) {
-      this.errorMessage = message;
-      this.successMessage = '';
-    },
-
-    clearMessages() {
-      this.errorMessage = '';
-      this.successMessage = '';
+      Object.assign(this, emptyForm());
     },
   },
 };
@@ -1514,7 +689,7 @@ export default {
 
 .stepper-card {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 12px;
 }
@@ -1603,84 +778,6 @@ export default {
   font-size: 14px;
 }
 
-.source-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  perspective: 1200px;
-}
-
-.source-card {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 16px;
-  align-items: start;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.82);
-  cursor: pointer;
-  transform-style: preserve-3d;
-  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
-}
-
-.source-card:hover,
-.source-card:focus-visible {
-  transform: translateY(-5px) rotateX(2deg) rotateY(-2deg);
-  box-shadow: 0 26px 50px rgba(37, 99, 235, 0.14);
-  outline: none;
-}
-
-.source-card.selected {
-  border-color: rgba(37, 99, 235, 0.72);
-  box-shadow: 0 24px 56px rgba(37, 99, 235, 0.18), inset 0 0 0 1px rgba(6, 182, 212, 0.24);
-}
-
-.source-card.disabled {
-  opacity: 0.58;
-}
-
-.source-icon {
-  display: grid;
-  width: 48px;
-  height: 48px;
-  place-items: center;
-  border-radius: 8px;
-  color: #ffffff;
-}
-
-.source-icon.teams {
-  background: linear-gradient(135deg, #4f46e5, #2563eb);
-}
-
-.source-icon.webex {
-  background: linear-gradient(135deg, #0891b2, #0f766e);
-}
-
-.source-card h3 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 19px;
-}
-
-.source-card p {
-  margin: 6px 0 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.file-type {
-  display: inline-flex;
-  margin-top: 10px;
-  padding: 5px 8px;
-  border-radius: 999px;
-  background: rgba(6, 182, 212, 0.1);
-  color: #0e7490;
-  font-size: 11px;
-  font-weight: 850;
-}
-
 .drop-zone,
 .excel-zone {
   grid-column: 1 / -1;
@@ -1706,10 +803,25 @@ export default {
   background: rgba(236, 254, 255, 0.62);
 }
 
+.drop-zone,
+.excel-zone {
+  position: relative;
+}
+
+/* Hidden on screen but still reachable with the keyboard. */
 .drop-zone input,
 .excel-zone input {
-  max-width: 280px;
-  margin: 10px 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
+
+.drop-zone:focus-within,
+.excel-zone:focus-within {
+  outline: 3px solid rgba(37, 99, 235, 0.45);
+  outline-offset: 2px;
 }
 
 .drop-zone svg,
@@ -1810,6 +922,47 @@ export default {
   color: #334155;
   font-size: 13px;
   font-weight: 850;
+}
+
+.field-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+}
+
+.field-note.problem {
+  color: #9f1239;
+  font-weight: 700;
+}
+
+.paste-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 14px;
+}
+
+.paste-column {
+  display: grid;
+  gap: 8px;
+}
+
+.paste-column textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid rgba(100, 116, 139, 0.55);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--ink);
+  font: 14px/1.5 Calibri, ui-sans-serif, system-ui, sans-serif;
+  white-space: pre;
+  resize: vertical;
+}
+
+.paste-column textarea:focus-visible {
+  border-color: var(--primary);
+  outline: 2px solid rgba(37, 99, 235, 0.35);
 }
 
 .segmented,
@@ -1994,6 +1147,11 @@ export default {
   text-align: left;
 }
 
+.preview-table th,
+.preview-table td {
+  white-space: nowrap;
+}
+
 .preview-table td {
   padding: 12px;
   border-top: 1px solid rgba(148, 163, 184, 0.22);
@@ -2060,7 +1218,6 @@ export default {
 
 @media (max-width: 1080px) {
   .hero-section,
-  .source-grid,
   .options-grid,
   .summary-grid {
     grid-template-columns: 1fr;
@@ -2072,7 +1229,7 @@ export default {
   }
 
   .stepper-card {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -2091,6 +1248,7 @@ export default {
   }
 
   .file-chip-grid,
+  .paste-grid,
   .stepper-card {
     grid-template-columns: 1fr;
   }
