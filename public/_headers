@@ -8,6 +8,6 @@
   Cross-Origin-Opener-Policy: same-origin
   X-Robots-Tag: noindex
 
-# These names change whenever their content does, so browsers can keep them.
+# One hour only: Workers also applies this to a missing file, so a longer time could keep a 404 seen during an update.
 /assets/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=3600
