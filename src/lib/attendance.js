@@ -4,7 +4,7 @@ import moment from 'moment';
 import { clean, employeeId, formatDuration, idKey, looksLikeEmail, normalizeName } from './text.js';
 
 export { employeeId, formatDuration, normalizeName };
-export { columnsToNominations, pastedRows, rowsToNominations } from './nominations.js';
+export { pastedRows, pastedToNominations, rowsToNominations } from './nominations.js';
 
 export const PRESENT = 'Present';
 export const NO_SHOW = 'No Show';

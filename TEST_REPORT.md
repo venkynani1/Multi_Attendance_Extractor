@@ -4,6 +4,8 @@
 
 Environment: Linux, 2 CPU cores, 8 GB memory, Node 22, Chrome for Testing 159. The new build was served by Cloudflare's local Pages server (`wrangler pages dev`) with the real `_headers` file.
 
+*Later on 28 December the two paste boxes became one box for both columns. The results below are from before that change, which has its own automated tests.*
+
 ## Results
 
 | Check | Result |

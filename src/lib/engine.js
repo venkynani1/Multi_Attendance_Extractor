@@ -1,5 +1,5 @@
 // The whole job from files to workbook. Runs in a Web Worker, or on the page if a browser blocks workers.
-import { arrangeSessions, buildReport, columnsToNominations, decodeText, parseTeamsReport, reportFilename, rowsToNominations } from './attendance.js';
+import { arrangeSessions, buildReport, decodeText, parseTeamsReport, pastedToNominations, reportFilename, rowsToNominations } from './attendance.js';
 
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -12,9 +12,9 @@ async function loadWorkbookTools() {
   }
 }
 
-async function loadNominations({ option, mode, file, ids, names }) {
+async function loadNominations({ option, mode, file, text }) {
   if (option !== 'Yes') return { nominations: null, duplicates: 0 };
-  if (mode === 'paste') return columnsToNominations(ids, names);
+  if (mode === 'paste') return pastedToNominations(text);
   const { readSheetRows } = await loadWorkbookTools();
   const result = rowsToNominations(await readSheetRows(await file.arrayBuffer(), file.name));
   if (!result.nominations.length) {

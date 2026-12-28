@@ -164,31 +164,17 @@
             </template>
 
             <template v-else>
-              <div class="paste-grid">
-                <label class="paste-column">
-                  <span class="field-label">Emp ID</span>
-                  <textarea
-                    v-model="pastedIds"
-                    rows="9"
-                    spellcheck="false"
-                    placeholder="Paste the Emp ID column"
-                    @paste="handlePaste"
-                    @input="clearReport"
-                  ></textarea>
-                </label>
-                <label class="paste-column">
-                  <span class="field-label">Emp Name</span>
-                  <textarea
-                    v-model="pastedNames"
-                    rows="9"
-                    spellcheck="false"
-                    placeholder="Paste the Emp Name column"
-                    @paste="handlePaste"
-                    @input="clearReport"
-                  ></textarea>
-                </label>
-              </div>
-              <p :class="['field-note', { problem: pasteCheck.problem }]">{{ pasteCheck.text }}</p>
+              <label class="paste-column">
+                <span class="field-label">Emp ID and Emp Name</span>
+                <textarea
+                  v-model="pastedNominations"
+                  rows="9"
+                  spellcheck="false"
+                  placeholder="Copy both columns from Excel, Emp ID first and Emp Name second, and paste them here"
+                  @input="clearReport"
+                ></textarea>
+              </label>
+              <p class="field-note">{{ pasteCheck.text }}</p>
             </template>
           </div>
         </div>
@@ -309,7 +295,7 @@ import {
   XCircle,
 } from 'lucide-vue-next';
 import { CancelledError, createClient } from '../lib/client.js';
-import { columnsToNominations, pastedRows, rowsToNominations } from '../lib/nominations.js';
+import { pastedToNominations } from '../lib/nominations.js';
 import { formatDuration } from '../lib/text.js';
 
 const PROGRESS_DELAY = 400; // quick jobs finish without showing the progress line
@@ -319,8 +305,7 @@ const emptyForm = () => ({
   nominationOption: '',
   nominationMode: 'upload',
   nominationFile: null,
-  pastedIds: '',
-  pastedNames: '',
+  pastedNominations: '',
   minDurationStay: 0,
   report: null,
   fileName: '',
@@ -357,7 +342,7 @@ export default {
     nominationsReady() {
       if (this.nominationOption === 'No') return true;
       if (this.nominationOption !== 'Yes') return false;
-      return this.nominationMode === 'upload' ? Boolean(this.nominationFile) : !this.pasteCheck.problem && this.pasteCheck.count > 0;
+      return this.nominationMode === 'upload' ? Boolean(this.nominationFile) : this.pasteCheck.count > 0;
     },
     canExtract() {
       return this.attendanceFiles.length > 0 && this.nominationsReady;
@@ -368,16 +353,16 @@ export default {
       return this.nominationMode === 'upload' ? 'From file' : 'Pasted columns';
     },
     pasteCheck() {
-      if (!this.pastedIds.trim() && !this.pastedNames.trim()) {
-        return { count: 0, problem: false, text: 'Paste each column in its box, or copy both columns together and paste them in either box.' };
-      }
-      try {
-        const { nominations, duplicates } = columnsToNominations(this.pastedIds, this.pastedNames);
-        const removed = duplicates ? ` ${duplicates} repeated ${duplicates === 1 ? 'entry' : 'entries'} will be left out.` : '';
-        return { count: nominations.length, problem: false, text: `${nominations.length} nominations ready.${removed}` };
-      } catch (error) {
-        return { count: 0, problem: true, text: error.message };
-      }
+      if (!this.pastedNominations.trim()) return { count: 0, text: 'Paste both columns together, one person on each line.' };
+      const { nominations, duplicates } = pastedToNominations(this.pastedNominations);
+      const people = (count) => `${count} ${count === 1 ? 'person has' : 'people have'}`;
+      const noId = nominations.filter((item) => !item.id).length;
+      const noName = nominations.filter((item) => !item.name).length;
+      const notes = [`${nominations.length} nominations ready.`];
+      if (duplicates) notes.push(`${duplicates} repeated ${duplicates === 1 ? 'entry' : 'entries'} will be left out.`);
+      if (noId) notes.push(`${people(noId)} no Emp ID.`);
+      if (noName) notes.push(`${people(noName)} no Emp Name.`);
+      return { count: nominations.length, text: notes.join(' ') };
     },
     summary() {
       const { rowCount, presentCount, unmatchedCount, labels } = this.report;
@@ -479,18 +464,6 @@ export default {
       this.nominationFile = file || null;
     },
 
-    /** Both columns copied together fill both boxes; a single column is pasted as usual. */
-    handlePaste(event) {
-      const rows = pastedRows(event.clipboardData ? event.clipboardData.getData('text') : '').filter((row) => row.some(Boolean));
-      if (rows.filter((row) => row.filter(Boolean).length > 1).length < rows.length / 2) return;
-      const { nominations } = rowsToNominations(rows, { keepDuplicates: true });
-      if (!nominations.length) return;
-      event.preventDefault();
-      this.pastedIds = nominations.map((item) => item.id).join('\n');
-      this.pastedNames = nominations.map((item) => item.name).join('\n');
-      this.clearReport();
-    },
-
     /** Runs one long job with its button locked and, when it takes a while, a progress line. */
     async runJob(flag, job, fallbackMessage) {
       const startedAt = Date.now();
@@ -520,8 +493,7 @@ export default {
                 option: this.nominationOption,
                 mode: this.nominationMode,
                 file: this.nominationFile,
-                ids: this.pastedIds,
-                names: this.pastedNames,
+                text: this.pastedNominations,
               },
               minimumMinutes: this.minDurationStay,
             },
@@ -945,17 +917,6 @@ export default {
   font-size: 13px;
 }
 
-.field-note.problem {
-  color: #9f1239;
-  font-weight: 700;
-}
-
-.paste-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  gap: 14px;
-}
-
 .paste-column {
   display: grid;
   gap: 8px;
@@ -970,8 +931,13 @@ export default {
   background: #ffffff;
   color: var(--ink);
   font: 14px/1.5 Calibri, ui-sans-serif, system-ui, sans-serif;
+  tab-size: 16;
   white-space: pre;
   resize: vertical;
+}
+
+.paste-column textarea::placeholder {
+  white-space: pre-wrap;
 }
 
 .paste-column textarea:focus-visible {
@@ -1279,7 +1245,6 @@ export default {
   }
 
   .file-chip-grid,
-  .paste-grid,
   .stepper-card {
     grid-template-columns: 1fr;
   }

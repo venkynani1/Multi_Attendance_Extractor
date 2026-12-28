@@ -72,22 +72,16 @@ export function pastedRows(text) {
     });
 }
 
-const trimBlankEnd = (lines) => {
-  const copy = [...lines];
-  while (copy.length && !copy[copy.length - 1]) copy.pop();
-  return copy;
-};
-
-/** The two paste boxes: line 1 of the IDs belongs to line 1 of the names, and so on. */
-export function columnsToNominations(idText, nameText) {
-  const split = (text) => trimBlankEnd(String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map(clean));
-  let ids = split(idText);
-  let names = split(nameText);
-  if (ids[0] && ID_HEADER.test(ids[0])) ids = ids.slice(1);
-  if (names[0] && /^(emp(loyee)?|full|candidate|participant|trainee)?[\s_.-]*name$/i.test(names[0])) names = names.slice(1);
-  if (ids.length && names.length && ids.length !== names.length) {
-    throw new Error(`The pasted columns don't line up: ${ids.length} employee IDs but ${names.length} names. Copy both columns with the same number of rows.`);
+/** The paste box: employee ID first, then name, one person on each line. */
+export function pastedToNominations(text) {
+  const rows = pastedRows(text);
+  const hasHeader = rows.slice(0, 10).some((row) => row.some((cell) => ID_HEADER.test(cell)));
+  const hasNumericId = rows.some((row) => row.some((cell) => /^\d{4,}(\.0+)?$/.test(cell) || /^\d{4,}@/.test(cell)));
+  const hasPairs = rows.some((row) => row.filter(Boolean).length > 1);
+  // IDs such as "AB12" can't be told from names by what they hold, so the agreed order decides.
+  if (!hasHeader && !hasNumericId && hasPairs) {
+    if (rows[0].some((cell) => /^(emp(loyee)?|full|candidate|participant|trainee)?[\s_.-]*name$/i.test(cell))) rows.shift();
+    rows.unshift(['Emp ID', 'Emp Name']);
   }
-  const rows = Array.from({ length: Math.max(ids.length, names.length) }, (_, index) => [ids[index] || '', names[index] || '']);
-  return rowsToNominations([['Emp ID', 'Emp Name'], ...rows]);
+  return rowsToNominations(rows);
 }

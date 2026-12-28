@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import {
-  arrangeSessions, buildReport, columnsToNominations, decodeText, parseTeamsReport, passesCriteria,
-  pastedRows, reportFilename, rowsToNominations,
+  arrangeSessions, buildReport, decodeText, parseTeamsReport, passesCriteria,
+  pastedRows, pastedToNominations, reportFilename, rowsToNominations,
 } from '../src/lib/attendance.js';
 import { buildWorkbook, readSheetRows } from '../src/lib/workbook.js';
 
@@ -96,15 +96,22 @@ test('names the file after the training and its date', () => {
   assert.equal(name(['Python Training - Day 1', 'r1.csv', '12/14/26, 9:00 AM'], ['Python Training - Day 2', 'r2.csv', '12/15/26, 9:00 AM']), 'Python Training_14-Dec-26 to 15-Dec-26.xlsx');
 });
 
-test('accepts pasted columns together or one at a time', () => {
-  const both = rowsToNominations(pastedRows('Emp ID\tEmp Name\r\n2000100002\tAnu\r\n2000100001\tRavi K\r\n'));
-  const separate = columnsToNominations('Emp ID\n2000100002\n2000100001\n', 'Emp Name\nAnu\nRavi K\n\n');
-  const swapped = rowsToNominations(pastedRows('Anu\t2000100002\nRavi K\t2000100001'));
-  const spaces = rowsToNominations(pastedRows('2000100002  Anu\n2000100001 - Ravi K'));
-  for (const result of [both, separate, swapped, spaces]) {
-    assert.deepEqual(result.nominations, [{ id: '2000100002', name: 'Anu' }, { id: '2000100001', name: 'Ravi K' }]);
-  }
-  assert.throws(() => columnsToNominations('1111\n2222', 'Anu'), /don't line up/);
+test('accepts both columns pasted together, with or without headings', () => {
+  const expected = [{ id: '2000100002', name: 'Anu' }, { id: '2000100001', name: 'Ravi K' }];
+  for (const text of [
+    'Emp ID\tEmp Name\r\n2000100002\tAnu\r\n2000100001\tRavi K\r\n',
+    '2000100002\tAnu\n2000100001\tRavi K',
+    '2000100002  Anu\n2000100001 - Ravi K',
+    '1\t2000100002\tAnu\n2\t2000100001\tRavi K',
+    'Anu\t2000100002\nRavi K\t2000100001',
+  ]) assert.deepEqual(pastedToNominations(text).nominations, expected, text);
+  assert.deepEqual(rowsToNominations(pastedRows('Anu\t2000100002\nRavi K\t2000100001')).nominations, expected);
+});
+
+test('pasted IDs with letters are read as ID first, name second; repeats and blanks are handled', () => {
+  assert.deepEqual(pastedToNominations('AB12\tAnu\nCD34\tRavi K').nominations, [{ id: 'AB12', name: 'Anu' }, { id: 'CD34', name: 'Ravi K' }]);
+  const result = pastedToNominations('2000100002\tAnu\n\n\tNo Id Yet\n2000100002\tAnu\n');
+  assert.deepEqual(result, { nominations: [{ id: '2000100002', name: 'Anu' }, { id: '', name: 'No Id Yet' }], duplicates: 1 });
 });
 
 test('workbook: Calibri 11 everywhere, red No Show, Status only for several sessions', async () => {
