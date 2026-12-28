@@ -1,35 +1,15 @@
 // Attendance rules, kept apart from the screen so they can be tested on their own.
 import Papa from 'papaparse';
 import moment from 'moment';
+import { clean, employeeId, formatDuration, idKey, looksLikeEmail, normalizeName } from './text.js';
+
+export { employeeId, formatDuration, normalizeName };
+export { columnsToNominations, pastedRows, rowsToNominations } from './nominations.js';
 
 export const PRESENT = 'Present';
 export const NO_SHOW = 'No Show';
 export const PASS_PERCENT = 80;
 export const DATE_FORMAT = 'DD-MMM-YY';
-
-const clean = (value) => String(value ?? '').replace(/[\u200b-\u200f\u202a-\u202e\ufeff\0]/g, '').replace(/\u00a0/g, ' ').trim();
-const looksLikeEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean(value));
-
-/* ---------- names and employee IDs ---------- */
-
-/** "Ravi K. (External)" and "ravi  k" are the same person. */
-export function normalizeName(value) {
-  return clean(value)
-    .replace(/\((?:external|guest|unverified)\)/gi, ' ')
-    .replace(/[.,]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
-
-/** Numeric employee ID, or '' when the text doesn't hold one. "2000200769@hexaware.com" → "2000200769". */
-export function employeeId(value) {
-  const text = clean(value).replace(/\.0+$/, '');
-  if (!text) return '';
-  const base = text.includes('@') ? text.split('@')[0] : text;
-  const digits = base.match(/\d{4,}/);
-  return digits ? digits[0] : '';
-}
 
 /** IDs typed by Teams users are trusted only when they look like one, so "ravi1998@…" isn't employee 1998. */
 function participantId(value) {
@@ -37,10 +17,6 @@ function participantId(value) {
   if (/^\d{4,}$/.test(text)) return text;
   const digits = text.match(/\d{6,}/);
   return digits ? digits[0] : '';
-}
-
-function idKey(value) {
-  return employeeId(value) || clean(value).toLowerCase();
 }
 
 /* ---------- durations ---------- */
@@ -57,14 +33,6 @@ export function durationToMinutes(value) {
   return Math.ceil(
     part(/(\d+(?:\.\d+)?)\s*h/) * 60 + part(/(\d+(?:\.\d+)?)\s*m/) + part(/(\d+(?:\.\d+)?)\s*s/) / 60
   );
-}
-
-export function formatDuration(totalMinutes) {
-  const mins = Math.round(Number(totalMinutes) || 0);
-  const hours = Math.floor(mins / 60);
-  const rest = mins % 60;
-  if (!hours) return `${rest} mins`;
-  return rest ? `${hours}hr ${rest} mins` : `${hours}hr`;
 }
 
 /* ---------- reading the Teams file ---------- */
@@ -181,15 +149,24 @@ export function parseTeamsReport(text, filename = '') {
 
 /** Oldest first, same report never counted twice, and a separate heading for each session on one day. */
 export function arrangeSessions(reports) {
-  const seen = new Set();
   const skipped = [];
+  const alike = new Map();
+  const signature = (report) => JSON.stringify(report.participants);
+  // The full lists are compared only for files that agree on title, start, date and head count.
   const kept = reports.filter((report) => {
-    const signature = JSON.stringify([report.title, report.startTime, report.day && report.day.format('YYYY-MM-DD'), report.participants]);
-    if (seen.has(signature)) {
+    const key = JSON.stringify([report.title, report.startTime, report.day && report.day.format('YYYY-MM-DD'), report.participants.length]);
+    const group = alike.get(key);
+    if (!group) {
+      alike.set(key, { first: report, signatures: null });
+      return true;
+    }
+    group.signatures ??= new Set([signature(group.first)]);
+    const own = signature(report);
+    if (group.signatures.has(own)) {
       skipped.push(report.filename);
       return false;
     }
-    seen.add(signature);
+    group.signatures.add(own);
     return true;
   });
 
@@ -213,99 +190,6 @@ export function arrangeSessions(reports) {
   return { sessions, skipped };
 }
 
-/* ---------- nominations ---------- */
-
-const ID_HEADER = /^((emp(loyee)?|associate|candidate|participant)[\s_.-]*(id|no|number|code)|id)\.?$/i;
-const NAME_HEADER = /name/i;
-
-/**
- * Turns a sheet or pasted text into nominations, in the given order.
- * Finds the ID and name columns by heading, or by what the cells hold, so an S.No column or swapped columns are fine.
- */
-export function rowsToNominations(rawRows, { keepDuplicates = false } = {}) {
-  const rows = rawRows.map((row) => row.map(clean)).filter((row) => row.some(Boolean));
-  if (!rows.length) return { nominations: [], duplicates: 0 };
-
-  let idAt = -1;
-  let nameAt = -1;
-  let body = rows;
-  const headerAt = rows.slice(0, 10).findIndex(
-    (row) => row.some((cell) => ID_HEADER.test(cell)) || (row.some((cell) => NAME_HEADER.test(cell)) && !row.some((cell) => employeeId(cell)))
-  );
-  if (headerAt !== -1) {
-    idAt = rows[headerAt].findIndex((cell) => ID_HEADER.test(cell));
-    const names = rows[headerAt].map((cell, index) => (NAME_HEADER.test(cell) ? index : -1)).filter((index) => index !== -1);
-    nameAt = names.find((index) => /emp|full|candidate|participant|trainee|^name$/i.test(rows[headerAt][index])) ?? names[0] ?? -1;
-    body = rows.slice(headerAt + 1);
-  }
-
-  const width = Math.max(...rows.map((row) => row.length));
-  const score = (index, test) => body.filter((row) => row[index] && test(row[index])).length;
-  const best = (test, skip) => {
-    let winner = -1;
-    let top = 0;
-    for (let index = 0; index < width; index += 1) {
-      const points = index === skip ? 0 : score(index, test);
-      if (points > top) [winner, top] = [index, points];
-    }
-    return winner;
-  };
-  if (idAt === -1) idAt = best((cell) => /^\d{4,}(\.0+)?$/.test(cell) || /^\d{4,}@/.test(cell), nameAt);
-  if (nameAt === -1) nameAt = best((cell) => /\p{L}/u.test(cell) && !looksLikeEmail(cell), idAt);
-
-  const nominations = [];
-  const byId = new Map();
-  const namesWithoutId = new Set();
-  let duplicates = 0;
-  body.forEach((row) => {
-    const rawId = idAt === -1 ? '' : row[idAt] || '';
-    const name = nameAt === -1 ? '' : row[nameAt] || '';
-    if (!rawId && !name) return;
-    const id = employeeId(rawId) || rawId;
-    if (id) {
-      if (!keepDuplicates && byId.has(idKey(id))) return void (duplicates += 1);
-      byId.set(idKey(id), true);
-    } else {
-      if (!keepDuplicates && namesWithoutId.has(normalizeName(name))) return void (duplicates += 1);
-      namesWithoutId.add(normalizeName(name));
-    }
-    nominations.push({ id, name });
-  });
-  return { nominations, duplicates };
-}
-
-/** Splits pasted text into cells: Excel copies use tabs; mails often use spaces or commas. */
-export function pastedRows(text) {
-  return String(text ?? '')
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => {
-      if (line.includes('\t')) return line.split('\t').map(clean);
-      const pair = clean(line).match(/^(\d{4,})(?:@\S+)?[\s,;:|-]+(\D.*)$/);
-      return pair ? [pair[1], clean(pair[2])] : [clean(line)];
-    });
-}
-
-const trimBlankEnd = (lines) => {
-  const copy = [...lines];
-  while (copy.length && !copy[copy.length - 1]) copy.pop();
-  return copy;
-};
-
-/** The two paste boxes: line 1 of the IDs belongs to line 1 of the names, and so on. */
-export function columnsToNominations(idText, nameText) {
-  const split = (text) => trimBlankEnd(String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map(clean));
-  let ids = split(idText);
-  let names = split(nameText);
-  if (ids[0] && ID_HEADER.test(ids[0])) ids = ids.slice(1);
-  if (names[0] && /^(emp(loyee)?|full|candidate|participant|trainee)?[\s_.-]*name$/i.test(names[0])) names = names.slice(1);
-  if (ids.length && names.length && ids.length !== names.length) {
-    throw new Error(`The pasted columns don't line up: ${ids.length} employee IDs but ${names.length} names. Copy both columns with the same number of rows.`);
-  }
-  const rows = Array.from({ length: Math.max(ids.length, names.length) }, (_, index) => [ids[index] || '', names[index] || '']);
-  return rowsToNominations([['Emp ID', 'Emp Name'], ...rows]);
-}
-
 /* ---------- building the report ---------- */
 
 /** YES when present in at least 80% of the sessions (8 of 10 passes, 7 of 10 doesn't). */
@@ -313,30 +197,50 @@ export function passesCriteria(presentCount, totalSessions) {
   return totalSessions > 0 && presentCount * 100 >= totalSessions * PASS_PERCENT;
 }
 
+const emailKey = (value) => clean(value).toLowerCase();
+
+/** Everyone in the report, indexed so that a match doesn't have to look through the whole list. */
 class People {
   constructor() {
     this.list = [];
+    this.byId = new Map();
+    this.byEmail = new Map();
+    this.byName = new Map();
   }
 
   add(person) {
-    const entry = { id: '', name: '', email: '', minutes: {}, ...person };
+    const entry = { id: '', name: '', email: '', minutes: {}, ...person, position: this.list.length };
     this.list.push(entry);
+    if (entry.id) this.keepFirst(this.byId, idKey(entry.id), entry);
+    this.keepFirst(this.byEmail, emailKey(entry.email), entry);
+    this.indexName(entry);
     return entry;
+  }
+
+  /** When two people share a key, the one higher in the list wins. */
+  keepFirst(index, key, entry) {
+    if (!key) return;
+    const current = index.get(key);
+    if (!current || entry.position < current.position) index.set(key, entry);
+  }
+
+  indexName(entry) {
+    const key = normalizeName(entry.name);
+    if (!key) return;
+    const same = this.byName.get(key);
+    if (same) same.push(entry);
+    else this.byName.set(key, [entry]);
   }
 
   /** Employee ID decides. The name is used only when an ID is missing and exactly one person has that name. */
   find(participant) {
     if (participant.id) {
-      const sameId = this.list.find((person) => person.id && idKey(person.id) === idKey(participant.id));
+      const sameId = this.byId.get(idKey(participant.id));
       if (sameId) return sameId;
     }
-    const email = clean(participant.email).toLowerCase();
-    if (email) {
-      const sameEmail = this.list.find((person) => clean(person.email).toLowerCase() === email);
-      if (sameEmail) return sameEmail;
-    }
-    const name = normalizeName(participant.name);
-    const sameName = name ? this.list.filter((person) => normalizeName(person.name) === name) : [];
+    const sameEmail = this.byEmail.get(emailKey(participant.email));
+    if (sameEmail) return sameEmail;
+    const sameName = this.byName.get(normalizeName(participant.name)) || [];
     if (sameName.length !== 1) return null;
     const [person] = sameName;
     return participant.id && person.id ? null : person;
@@ -344,9 +248,18 @@ class People {
 
   record(person, participant, label) {
     person.minutes[label] = (person.minutes[label] || 0) + participant.minutes;
-    if (!person.id) person.id = participant.id;
-    if (!person.name) person.name = participant.name;
-    if (!person.email) person.email = participant.email;
+    if (!person.id && participant.id) {
+      person.id = participant.id;
+      this.keepFirst(this.byId, idKey(person.id), person);
+    }
+    if (!person.name && participant.name) {
+      person.name = participant.name;
+      this.indexName(person);
+    }
+    if (!person.email && participant.email) {
+      person.email = participant.email;
+      this.keepFirst(this.byEmail, emailKey(person.email), person);
+    }
   }
 }
 
@@ -386,12 +299,17 @@ export function buildReport({ sessions, nominations = null, minimumMinutes = 0 }
       criteria: passesCriteria(presentCount, labels.length) ? 'YES' : 'NO',
     };
   };
-  const alphabetical = (a, b) => normalizeName(a.name).localeCompare(normalizeName(b.name)) || a.id.localeCompare(b.id);
+  const { compare } = new Intl.Collator();
+  const alphabetically = (list) =>
+    list
+      .map((person) => ({ person, name: normalizeName(person.name) }))
+      .sort((a, b) => compare(a.name, b.name) || compare(a.person.id, b.person.id))
+      .map(({ person }) => person);
 
   if (nominations) {
-    return { labels, rows: nominated.list.map(finish), unmatched: others.list.map(finish).sort(alphabetical) };
+    return { labels, rows: nominated.list.map(finish), unmatched: alphabetically(others.list.map(finish)) };
   }
-  return { labels, rows: others.list.map(finish).sort(alphabetical), unmatched: [] };
+  return { labels, rows: alphabetically(others.list.map(finish)), unmatched: [] };
 }
 
 /* ---------- file name ---------- */

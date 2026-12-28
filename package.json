@@ -10,8 +10,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@vueuse/motion": "^3.0.3",
-    "canvas-confetti": "^1.9.4",
     "exceljs": "^4.4.0",
     "lucide-vue-next": "^1.0.0",
     "moment": "^2.30.1",

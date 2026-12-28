@@ -1,5 +1,6 @@
 node_modules
 dist
 .vercel
+.wrangler
 vite-dev.err.log
 vite-dev.out.log

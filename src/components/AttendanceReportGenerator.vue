@@ -196,19 +196,23 @@
 
       <section class="command-card">
         <div class="action-bar">
-          <button type="button" class="btn btn-primary" :disabled="!canExtract || loading" @click="prepareFinalAttendance">
+          <button type="button" class="btn btn-primary" :disabled="!canExtract || loading || exporting" @click="prepareFinalAttendance">
             <span v-if="loading" class="spinner"></span>
             <FileCheck v-else :size="18" />
             {{ loading ? 'Extracting...' : 'Extract Attendance' }}
           </button>
-          <button type="button" class="btn btn-secondary" :disabled="!exportReady || loading" @click="exportExcel">
+          <button type="button" class="btn btn-secondary" :disabled="!exportReady || loading || exporting" @click="exportExcel">
             <Download :size="18" />
             Export Excel
           </button>
-          <button type="button" class="btn btn-danger-ghost" :disabled="loading" @click="resetForm">
+          <button type="button" class="btn btn-danger-ghost" :disabled="loading || exporting" @click="resetForm">
             <RotateCcw :size="18" />
             Reset
           </button>
+        </div>
+        <div v-if="progress" class="progress-line" role="status">
+          <span>{{ progress.text }}</span>
+          <progress :value="progress.value" :max="progress.max || 1"></progress>
         </div>
       </section>
 
@@ -249,7 +253,7 @@
         <div class="section-heading">
           <div>
             <h2>Preview of extracted report</h2>
-            <p>{{ exportReady ? `First ${previewRows.length} of ${report.rows.length} rows. File name: ${fileName}` : 'Extract attendance to preview the report structure.' }}</p>
+            <p>{{ exportReady ? `First ${previewRows.length} of ${report.rowCount} rows. File name: ${fileName}` : 'Extract attendance to preview the report structure.' }}</p>
           </div>
         </div>
         <div v-if="previewRows.length" class="preview-table-wrap">
@@ -304,18 +308,11 @@ import {
   Users,
   XCircle,
 } from 'lucide-vue-next';
-import {
-  arrangeSessions,
-  buildReport,
-  columnsToNominations,
-  decodeText,
-  formatDuration,
-  parseTeamsReport,
-  pastedRows,
-  reportFilename,
-  rowsToNominations,
-} from '../lib/attendance.js';
-import { buildWorkbook, readSheetRows } from '../lib/workbook.js';
+import { CancelledError, createClient } from '../lib/client.js';
+import { columnsToNominations, pastedRows, rowsToNominations } from '../lib/nominations.js';
+import { formatDuration } from '../lib/text.js';
+
+const PROGRESS_DELAY = 400; // quick jobs finish without showing the progress line
 
 const emptyForm = () => ({
   attendanceFiles: [],
@@ -328,6 +325,8 @@ const emptyForm = () => ({
   report: null,
   fileName: '',
   loading: false,
+  exporting: false,
+  progress: null,
   errorMessage: '',
   successMessage: '',
 });
@@ -381,18 +380,17 @@ export default {
       }
     },
     summary() {
-      const rows = this.report.rows;
-      const present = rows.filter((row) => row.presentCount > 0).length;
+      const { rowCount, presentCount, unmatchedCount, labels } = this.report;
       return {
-        totalNominatedEmployees: rows.length,
-        totalUploadedAttendanceFiles: this.report.labels.length,
-        presentCount: present,
-        absentCount: rows.length - present,
-        unmatchedRecordsCount: this.report.unmatched.length,
+        totalNominatedEmployees: rowCount,
+        totalUploadedAttendanceFiles: labels.length,
+        presentCount,
+        absentCount: rowCount - presentCount,
+        unmatchedRecordsCount: unmatchedCount,
       };
     },
     previewRows() {
-      return this.report ? this.report.rows.slice(0, 5) : [];
+      return this.report ? this.report.previewRows : [];
     },
     activeStep() {
       if (this.exportReady) return 4;
@@ -413,10 +411,17 @@ export default {
       this.clearReport();
     },
   },
+  created() {
+    this.client = createClient();
+  },
+  beforeUnmount() {
+    this.client.clear();
+  },
   methods: {
     formatDuration,
 
     clearReport() {
+      this.client.clear();
       this.report = null;
       this.errorMessage = '';
       this.successMessage = '';
@@ -432,6 +437,7 @@ export default {
       if (this.$refs.teamsInput) this.$refs.teamsInput.value = '';
       if (!files.length) return;
       this.clearReport();
+      this.client.warmUp();
       const invalid = files.find((file) => !/\.csv$/i.test(file.name));
       if (invalid) {
         this.showError(`"${invalid.name}" isn't a CSV file. Download the attendance report from Teams as CSV.`);
@@ -485,61 +491,69 @@ export default {
       this.clearReport();
     },
 
-    async loadNominations() {
-      if (this.nominationOption !== 'Yes') return { nominations: null, duplicates: 0 };
-      if (this.nominationMode === 'paste') return columnsToNominations(this.pastedIds, this.pastedNames);
-      const rows = await readSheetRows(await this.nominationFile.arrayBuffer(), this.nominationFile.name);
-      const result = rowsToNominations(rows);
-      if (!result.nominations.length) {
-        throw new Error(`No nominations were found in "${this.nominationFile.name}". It needs an Emp ID column and an Emp Name column.`);
+    /** Runs one long job with its button locked and, when it takes a while, a progress line. */
+    async runJob(flag, job, fallbackMessage) {
+      const startedAt = Date.now();
+      this[flag] = true;
+      try {
+        await job((progress) => {
+          if (Date.now() - startedAt >= PROGRESS_DELAY) this.progress = progress;
+        });
+      } catch (error) {
+        if (!(error instanceof CancelledError)) this.showError(error.message || fallbackMessage);
+      } finally {
+        this[flag] = false;
+        this.progress = null;
       }
-      return result;
     },
 
     async prepareFinalAttendance() {
       if (!this.canExtract) return;
       this.clearReport();
-      this.loading = true;
-      try {
-        const reports = await Promise.all(
-          this.attendanceFiles.map(async (file) => parseTeamsReport(decodeText(await file.arrayBuffer()), file.name))
-        );
-        const { sessions, skipped } = arrangeSessions(reports);
-        const { nominations, duplicates } = await this.loadNominations();
-        this.report = {
-          ...buildReport({ sessions, nominations, minimumMinutes: this.minDurationStay }),
-          hasNominations: Boolean(nominations),
-        };
-        this.fileName = reportFilename(sessions);
-
-        const notes = [];
-        if (skipped.length) notes.push(`Skipped ${skipped.join(', ')} because it's the same report as another file.`);
-        if (duplicates) notes.push(`Left out ${duplicates} repeated ${duplicates === 1 ? 'nomination' : 'nominations'}.`);
-        const undated = sessions.filter((session) => !session.day).map((session) => session.filename);
-        if (undated.length) notes.push(`No date was found in ${undated.join(', ')}.`);
-        this.successMessage = ['Attendance is ready. You can export the Excel report now.', ...notes].join(' ');
-      } catch (error) {
-        this.showError(error.message || 'The attendance could not be extracted. Check the uploaded files.');
-      } finally {
-        this.loading = false;
-      }
+      await this.runJob(
+        'loading',
+        async (onProgress) => {
+          const { report, fileName, message } = await this.client.extract(
+            {
+              files: [...this.attendanceFiles],
+              nominations: {
+                option: this.nominationOption,
+                mode: this.nominationMode,
+                file: this.nominationFile,
+                ids: this.pastedIds,
+                names: this.pastedNames,
+              },
+              minimumMinutes: this.minDurationStay,
+            },
+            onProgress
+          );
+          this.report = report;
+          this.fileName = fileName;
+          this.successMessage = message;
+        },
+        'The attendance could not be extracted. Check the uploaded files.'
+      );
     },
 
     async exportExcel() {
       if (!this.report) return;
-      const buffer = await buildWorkbook(this.report).xlsx.writeBuffer();
-      const url = URL.createObjectURL(
-        new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+      await this.runJob(
+        'exporting',
+        async (onProgress) => {
+          const url = URL.createObjectURL(await this.client.exportFile(onProgress));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = this.fileName;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          this.successMessage = `Exported ${this.fileName}`;
+        },
+        'The Excel file could not be created. Extract the attendance again.'
       );
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = this.fileName;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      this.successMessage = `Exported ${this.fileName}`;
     },
 
     resetForm() {
+      this.client.clear();
       Object.assign(this, emptyForm());
     },
   },
@@ -1007,6 +1021,23 @@ export default {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.progress-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.progress-line progress {
+  flex: 1 1 200px;
+  height: 8px;
+  accent-color: #2563eb;
 }
 
 .btn {
