@@ -4,6 +4,13 @@ The app is a set of static files. There is no server, database, API key or envir
 
 **Before you roll it out:** open the finished `pages.dev` address on one of the laptops that can't open Vercel. Some companies block `pages.dev` as well. If yours does, ask IT to allow your exact address, `https://<project>.pages.dev`.
 
+**Current addresses.** Both serve the same files from `cloudflare-free-optimized` and update on every push:
+
+- Main: <https://multi-attendance-extractor.ctadel.workers.dev> (Cloudflare Workers, configured by `wrangler.jsonc`)
+- Earlier: <https://multi-attendance-extractor.pages.dev> (Cloudflare Pages)
+
+On Workers, change build settings under the Worker's **Settings > Builds**, and roll back from its **Deployments** tab. Static files are free and unlimited there too. Sections 1 to 5 below describe the Pages project.
+
 ## 1. Connect GitHub and deploy
 
 1. Sign in at <https://dash.cloudflare.com> (a free account is enough).
